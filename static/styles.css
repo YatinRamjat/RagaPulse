@@ -383,12 +383,37 @@ body {
   color: var(--text-main);
 }
 
-canvas {
+.canvas-wrapper {
+  position: relative;
   width: 100%;
-  display: block;
+  height: 220px;
+  max-height: 220px;
+  overflow: hidden;
   background: #06090f;
   border: 1px solid #162032;
   border-radius: 8px;
+}
+
+.canvas-wrapper--waveform {
+  height: 120px;
+  max-height: 120px;
+}
+
+.canvas-wrapper--radar {
+  height: 210px;
+  max-height: 210px;
+}
+
+.canvas-wrapper--filter {
+  height: 190px;
+  max-height: 190px;
+}
+
+.canvas-wrapper canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+  background: #06090f;
 }
 
 .band-radar-split {
@@ -470,5 +495,11 @@ canvas {
   }
   .span-2 {
     grid-column: span 1;
+  }
+}
+
+@media (max-width: 720px) {
+  .band-radar-split {
+    grid-template-columns: 1fr;
   }
 }

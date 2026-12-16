@@ -15,6 +15,9 @@ const state = {
   gainNode: null,
   sourceNode: null,
   animId: null,
+  specCacheCanvas: null,
+  specCacheTrack: null,
+  specCacheSizeKey: null,
 };
 
 const els = {
@@ -54,17 +57,45 @@ function fmtTime(sec) {
 }
 
 function sizeCanvas(canvas) {
-  const rect = canvas.getBoundingClientRect();
-  const dpr = window.devicePixelRatio || 1;
-  const w = Math.max(300, Math.floor(rect.width));
-  const h = parseInt(canvas.getAttribute("height") || "200", 10);
-  if (canvas.width !== w * dpr || canvas.height !== h * dpr) {
-    canvas.width = w * dpr;
-    canvas.height = h * dpr;
+  const wrapper = canvas.parentElement;
+  const w = Math.max(120, Math.floor(wrapper ? wrapper.clientWidth : canvas.clientWidth || 300));
+  const h = Math.max(80, Math.floor(wrapper ? wrapper.clientHeight : canvas.clientHeight || 220));
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const targetW = Math.floor(w * dpr);
+  const targetH = Math.floor(h * dpr);
+
+  if (canvas.width !== targetW || canvas.height !== targetH) {
+    canvas.width = targetW;
+    canvas.height = targetH;
   }
   const ctx = canvas.getContext("2d");
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   return { ctx, w, h };
+}
+
+function paintCanvasBg(ctx, w, h) {
+  ctx.fillStyle = "#06090f";
+  ctx.fillRect(0, 0, w, h);
+}
+
+function downsamplePeaks(arr, targetCount) {
+  if (!Array.isArray(arr) || arr.length === 0 || targetCount <= 0) return [];
+  if (arr.length <= targetCount) {
+    return arr.map((v) => (Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : 0));
+  }
+  const out = new Array(targetCount);
+  const step = arr.length / targetCount;
+  for (let i = 0; i < targetCount; i++) {
+    const start = Math.floor(i * step);
+    const end = Math.min(arr.length, Math.max(start + 1, Math.floor((i + 1) * step)));
+    let maxVal = 0;
+    for (let j = start; j < end; j++) {
+      const val = arr[j];
+      if (Number.isFinite(val) && val > maxVal) maxVal = val;
+    }
+    out[i] = Math.max(0, Math.min(1, maxVal));
+  }
+  return out;
 }
 
 function initWebAudio() {
@@ -145,6 +176,9 @@ function renderTrackList() {
 async function selectTrack(filename) {
   state.currentTrack = filename;
   state.peaksDb.fill(-85);
+  state.specCacheCanvas = null;
+  state.specCacheTrack = null;
+  state.specCacheSizeKey = null;
   renderTrackList();
 
   els.audio.pause();
@@ -250,42 +284,50 @@ function infernoColor(t) {
 
 function drawWaveform() {
   const { ctx, w, h } = sizeCanvas(els.waveformCanvas);
-  ctx.clearRect(0, 0, w, h);
-  if (!state.analysisData) return;
+  paintCanvasBg(ctx, w, h);
+  if (!state.analysisData || !state.analysisData.analysis) return;
 
-  const env = state.analysisData.analysis.waveform_envelope || [];
-  const onsets = state.analysisData.analysis.onset_envelope || [];
+  const rawEnv = state.analysisData.analysis.waveform_envelope || [];
+  const rawOnsets = state.analysisData.analysis.onset_envelope || [];
   const dur = Math.max(state.analysisData.analysis.duration || 1, 0.01);
   const midY = h / 2;
 
   ctx.strokeStyle = "#162032";
+  ctx.lineWidth = 1;
   ctx.beginPath();
   ctx.moveTo(0, midY);
   ctx.lineTo(w, midY);
   ctx.stroke();
 
-  const barW = w / Math.max(env.length, 1);
-  for (let i = 0; i < env.length; i++) {
-    const amp = env[i] * (h * 0.42);
-    const x = i * barW;
-    ctx.fillStyle = "rgba(34, 211, 238, 0.72)";
-    ctx.fillRect(x, midY - amp, Math.max(1, barW - 1), amp * 2);
+  const maxBars = Math.max(32, Math.floor(w / 3));
+  const env = downsamplePeaks(rawEnv, maxBars);
+  if (env.length > 0) {
+    const barW = w / env.length;
+    for (let i = 0; i < env.length; i++) {
+      const amp = Math.max(1, env[i] * (h * 0.42));
+      const x = i * barW;
+      ctx.fillStyle = "rgba(34, 211, 238, 0.72)";
+      ctx.fillRect(x, midY - amp, Math.max(1, barW - 1), amp * 2);
+    }
   }
 
   // Subtle onset transient overlay
-  ctx.strokeStyle = "rgba(251, 191, 36, 0.5)";
-  ctx.lineWidth = 1.2;
-  ctx.beginPath();
-  for (let i = 0; i < onsets.length; i++) {
-    const x = (i / Math.max(onsets.length - 1, 1)) * w;
-    const y = h - 6 - onsets[i] * (h * 0.35);
-    if (i === 0) ctx.moveTo(x, y);
-    else ctx.lineTo(x, y);
+  const onsets = downsamplePeaks(rawOnsets, maxBars);
+  if (onsets.length > 1) {
+    ctx.strokeStyle = "rgba(251, 191, 36, 0.5)";
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    for (let i = 0; i < onsets.length; i++) {
+      const x = (i / (onsets.length - 1)) * w;
+      const y = h - 6 - onsets[i] * (h * 0.35);
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
   }
-  ctx.stroke();
 
   // Playhead cursor
-  const progress = Math.min(1, (els.audio.currentTime || 0) / dur);
+  const progress = Math.max(0, Math.min(1, (els.audio.currentTime || 0) / dur));
   const px = progress * w;
   ctx.strokeStyle = "#f43f5e";
   ctx.lineWidth = 2;
@@ -297,18 +339,19 @@ function drawWaveform() {
 
 function drawFFT() {
   const { ctx, w, h } = sizeCanvas(els.fftCanvas);
-  ctx.clearRect(0, 0, w, h);
-  if (!state.analysisData) return;
+  paintCanvasBg(ctx, w, h);
+  if (!state.analysisData || !state.analysisData.analysis) return;
 
   const padL = 36;
   const padB = 22;
-  const plotW = w - padL - 10;
-  const plotH = h - padB - 12;
+  const plotW = Math.max(40, w - padL - 10);
+  const plotH = Math.max(40, h - padB - 12);
   const minDb = -85;
   const maxDb = 0;
 
   // Grid lines
   ctx.strokeStyle = "#162032";
+  ctx.lineWidth = 1;
   ctx.fillStyle = "#64748b";
   ctx.font = "10px Consolas, monospace";
   for (const db of [0, -20, -40, -60, -80]) {
@@ -321,10 +364,10 @@ function drawFFT() {
   }
 
   let liveBars = null;
-  if (state.analyser && !els.audio.paused) {
+  if (state.analyser && state.audioCtx && !els.audio.paused) {
     const bins = new Float32Array(state.analyser.frequencyBinCount);
     state.analyser.getFloatFrequencyData(bins);
-    const sr = state.audioCtx.sampleRate;
+    const sr = state.audioCtx.sampleRate || 44100;
     const nBins = bins.length;
     liveBars = new Array(64);
     for (let i = 0; i < 64; i++) {
@@ -332,36 +375,40 @@ function drawFFT() {
       const fHi = 20 * Math.pow(1000, (i + 1) / 64);
       const idxLo = Math.max(0, Math.floor((fLo / (sr / 2)) * nBins));
       const idxHi = Math.min(nBins - 1, Math.ceil((fHi / (sr / 2)) * nBins));
-      let peak = -100;
+      let peak = minDb;
       for (let k = idxLo; k <= idxHi; k++) {
-        if (bins[k] > peak) peak = bins[k];
+        const val = bins[k];
+        if (Number.isFinite(val) && val > peak) peak = val;
       }
       liveBars[i] = Math.max(minDb, Math.min(maxDb, peak));
     }
   }
 
-  const staticBars = state.analysisData.analysis.spectrum_bars_db;
+  const staticBars = state.analysisData.analysis.spectrum_bars_db || [];
   const bars = liveBars || staticBars;
+  if (!bars.length) return;
   const bw = plotW / bars.length;
 
   for (let i = 0; i < bars.length; i++) {
-    const db = Math.max(minDb, Math.min(maxDb, bars[i]));
-    state.peaksDb[i] = Math.max(db, state.peaksDb[i] - 0.65);
+    const raw = Number.isFinite(bars[i]) ? bars[i] : minDb;
+    const db = Math.max(minDb, Math.min(maxDb, raw));
+    const prevPeak = Number.isFinite(state.peaksDb[i]) ? state.peaksDb[i] : minDb;
+    state.peaksDb[i] = Math.max(db, prevPeak - 0.65);
 
     const norm = (db - minDb) / (maxDb - minDb);
-    const barH = norm * plotH;
+    const barH = Math.max(0, norm * plotH);
     const x = padL + i * bw;
     const y = 12 + plotH - barH;
 
     const hue = 290 - (i / bars.length) * 240;
     ctx.fillStyle = `hsla(${hue}, 85%, 58%, 0.85)`;
-    ctx.fillRect(x + 1, y, Math.max(2, bw - 2), barH);
+    ctx.fillRect(x + 1, y, Math.max(1.5, bw - 2), barH);
 
     // Peak hold cap
     const peakNorm = (state.peaksDb[i] - minDb) / (maxDb - minDb);
-    const py = 12 + plotH - peakNorm * plotH;
+    const py = 12 + plotH - Math.max(0, Math.min(1, peakNorm)) * plotH;
     ctx.fillStyle = "#f8fafc";
-    ctx.fillRect(x + 1, py - 1.5, Math.max(2, bw - 2), 2);
+    ctx.fillRect(x + 1, py - 1.5, Math.max(1.5, bw - 2), 2);
   }
 
   // Frequency labels
@@ -375,38 +422,55 @@ function drawFFT() {
   ];
   ctx.fillStyle = "#64748b";
   for (const [label, frac] of marks) {
-    ctx.fillText(label, padL + frac * (plotW - 28), h - 5);
+    ctx.fillText(label, padL + frac * Math.max(10, plotW - 28), h - 5);
   }
 }
 
 function drawSpectrogram() {
   const { ctx, w, h } = sizeCanvas(els.spectrogramCanvas);
-  ctx.clearRect(0, 0, w, h);
-  if (!state.analysisData) return;
+  paintCanvasBg(ctx, w, h);
+  if (!state.analysisData || !state.analysisData.analysis) return;
 
   const { spectrogram_db: mat, duration } = state.analysisData.analysis;
-  const nRows = mat.length;
-  const nCols = nRows > 0 ? mat[0].length : 0;
+  const nRows = Array.isArray(mat) ? mat.length : 0;
+  const nCols = nRows > 0 && Array.isArray(mat[0]) ? mat[0].length : 0;
   if (!nRows || !nCols) return;
 
   const padL = 40;
   const padB = 20;
-  const plotW = w - padL - 8;
-  const plotH = h - padB - 10;
-  const cw = plotW / nCols;
-  const ch = plotH / nRows;
+  const plotW = Math.max(40, w - padL - 8);
+  const plotH = Math.max(40, h - padB - 10);
+  const sizeKey = `${Math.floor(plotW)}x${Math.floor(plotH)}`;
 
-  for (let r = 0; r < nRows; r++) {
-    const row = mat[nRows - 1 - r]; // High freq at top
-    for (let c = 0; c < nCols; c++) {
-      const norm = (row[c] + 90) / 85;
-      ctx.fillStyle = infernoColor(norm);
-      ctx.fillRect(padL + c * cw, 10 + r * ch, cw + 0.6, ch + 0.6);
+  if (
+    !state.specCacheCanvas ||
+    state.specCacheTrack !== state.currentTrack ||
+    state.specCacheSizeKey !== sizeKey
+  ) {
+    const off = document.createElement("canvas");
+    off.width = Math.ceil(plotW);
+    off.height = Math.ceil(plotH);
+    const octx = off.getContext("2d");
+    const cw = plotW / nCols;
+    const ch = plotH / nRows;
+    for (let r = 0; r < nRows; r++) {
+      const row = mat[nRows - 1 - r];
+      for (let c = 0; c < nCols; c++) {
+        const val = Number.isFinite(row[c]) ? row[c] : -90;
+        const norm = (val + 90) / 85;
+        octx.fillStyle = infernoColor(norm);
+        octx.fillRect(c * cw, r * ch, cw + 0.7, ch + 0.7);
+      }
     }
+    state.specCacheCanvas = off;
+    state.specCacheTrack = state.currentTrack;
+    state.specCacheSizeKey = sizeKey;
   }
 
+  ctx.drawImage(state.specCacheCanvas, padL, 10, plotW, plotH);
+
   // Playhead line
-  const progress = Math.min(1, (els.audio.currentTime || 0) / Math.max(duration, 0.01));
+  const progress = Math.max(0, Math.min(1, (els.audio.currentTime || 0) / Math.max(duration, 0.01)));
   const px = padL + progress * plotW;
   ctx.strokeStyle = "rgba(34, 211, 238, 0.9)";
   ctx.lineWidth = 1.5;
@@ -421,29 +485,30 @@ function drawSpectrogram() {
   ctx.fillText("1kHz", 6, 10 + plotH * 0.48);
   ctx.fillText("20Hz", 6, 10 + plotH);
   ctx.fillText("0.0s", padL, h - 4);
-  ctx.fillText(`${duration.toFixed(1)}s`, padL + plotW - 32, h - 4);
+  ctx.fillText(`${duration.toFixed(1)}s`, padL + Math.max(0, plotW - 32), h - 4);
 }
 
 function drawRadar() {
   const { ctx, w, h } = sizeCanvas(els.radarCanvas);
-  ctx.clearRect(0, 0, w, h);
-  if (!state.analysisData) return;
+  paintCanvasBg(ctx, w, h);
+  if (!state.analysisData || !state.analysisData.analysis || !state.analysisData.profile) return;
 
   const { analysis: a, profile: p } = state.analysisData;
   const metrics = [
-    ["Bright", p.brightness_score / 100],
-    ["Bass", p.bass_weight / 100],
-    ["Drive", p.rhythmic_drive / 100],
-    ["Crest", Math.min(1, a.crest_factor_db / 22)],
-    ["ZCR", Math.min(1, a.zero_crossing_rate / 0.25)],
+    ["Bright", (p.brightness_score || 0) / 100],
+    ["Bass", (p.bass_weight || 0) / 100],
+    ["Drive", (p.rhythmic_drive || 0) / 100],
+    ["Crest", Math.min(1, (a.crest_factor_db || 0) / 22)],
+    ["ZCR", Math.min(1, (a.zero_crossing_rate || 0) / 0.25)],
   ];
 
   const cx = w / 2;
   const cy = h / 2 + 4;
-  const radius = Math.min(w, h) * 0.34;
+  const radius = Math.max(24, Math.min(w, h) * 0.34);
   const n = metrics.length;
 
   ctx.strokeStyle = "#1e293b";
+  ctx.lineWidth = 1;
   for (const ring of [0.33, 0.66, 1.0]) {
     ctx.beginPath();
     for (let i = 0; i <= n; i++) {
@@ -468,10 +533,11 @@ function drawRadar() {
 
   ctx.beginPath();
   for (let i = 0; i <= n; i++) {
-    const [_, val] = metrics[i % n];
+    const rawVal = metrics[i % n][1];
+    const val = Number.isFinite(rawVal) ? rawVal : 0.08;
     const ang = -Math.PI / 2 + (i % n) * ((2 * Math.PI) / n);
-    const x = cx + Math.cos(ang) * radius * Math.max(0.08, val);
-    const y = cy + Math.sin(ang) * radius * Math.max(0.08, val);
+    const x = cx + Math.cos(ang) * radius * Math.max(0.08, Math.min(1, val));
+    const y = cy + Math.sin(ang) * radius * Math.max(0.08, Math.min(1, val));
     if (i === 0) ctx.moveTo(x, y);
     else ctx.lineTo(x, y);
   }
@@ -484,18 +550,21 @@ function drawRadar() {
 
 function drawFilterChart() {
   const { ctx, w, h } = sizeCanvas(els.filterCanvas);
-  ctx.clearRect(0, 0, w, h);
+  paintCanvasBg(ctx, w, h);
   if (!state.filterData) return;
 
   const { original_db: orig, filtered_db: flt } = state.filterData;
+  if (!Array.isArray(orig) || !Array.isArray(flt) || orig.length === 0) return;
+
   const padL = 34;
   const padB = 20;
-  const plotW = w - padL - 10;
-  const plotH = h - padB - 10;
+  const plotW = Math.max(40, w - padL - 10);
+  const plotH = Math.max(40, h - padB - 10);
   const minDb = -90;
   const maxDb = 0;
 
   ctx.strokeStyle = "#162032";
+  ctx.lineWidth = 1;
   ctx.fillStyle = "#64748b";
   ctx.font = "10px Consolas, monospace";
   for (const db of [0, -30, -60, -90]) {
@@ -514,7 +583,8 @@ function drawFilterChart() {
     if (dashed) ctx.setLineDash([4, 4]);
     ctx.beginPath();
     for (let i = 0; i < vals.length; i++) {
-      const db = Math.max(minDb, Math.min(maxDb, vals[i]));
+      const raw = Number.isFinite(vals[i]) ? vals[i] : minDb;
+      const db = Math.max(minDb, Math.min(maxDb, raw));
       const x = padL + (i / Math.max(vals.length - 1, 1)) * plotW;
       const y = 10 + ((maxDb - db) / (maxDb - minDb)) * plotH;
       if (i === 0) ctx.moveTo(x, y);
@@ -668,5 +738,27 @@ els.dropZone.addEventListener("drop", (e) => {
   uploadFiles(e.dataTransfer.files);
 });
 
-window.addEventListener("resize", renderAllCanvases);
+let resizeRaf = null;
+function scheduleCanvasRedraw() {
+  if (resizeRaf) cancelAnimationFrame(resizeRaf);
+  resizeRaf = requestAnimationFrame(() => {
+    resizeRaf = null;
+    renderAllCanvases();
+  });
+}
+
+if (typeof ResizeObserver !== "undefined") {
+  const ro = new ResizeObserver(() => scheduleCanvasRedraw());
+  for (const c of [
+    els.waveformCanvas,
+    els.fftCanvas,
+    els.spectrogramCanvas,
+    els.radarCanvas,
+    els.filterCanvas,
+  ]) {
+    if (c && c.parentElement) ro.observe(c.parentElement);
+  }
+}
+
+window.addEventListener("resize", scheduleCanvasRedraw);
 fetchTracks();

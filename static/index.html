@@ -117,7 +117,9 @@
             <h2>Waveform Envelope &amp; Onset Transients</h2>
             <span class="hint">Click waveform to seek playhead</span>
           </div>
-          <canvas id="waveformCanvas" height="110"></canvas>
+          <div class="canvas-wrapper canvas-wrapper--waveform">
+            <canvas id="waveformCanvas"></canvas>
+          </div>
         </section>
 
         <!-- Real-time 60fps FFT Spectrum -->
@@ -126,7 +128,9 @@
             <h2>Real-Time 60fps FFT Analyzer</h2>
             <span id="fftModeBadge" class="badge">Static DSP</span>
           </div>
-          <canvas id="fftCanvas" height="250"></canvas>
+          <div class="canvas-wrapper">
+            <canvas id="fftCanvas"></canvas>
+          </div>
         </section>
 
         <!-- STFT Spectrogram Heatmap -->
@@ -135,7 +139,9 @@
             <h2>STFT Spectrogram Heatmap</h2>
             <span id="specHover" class="hint">Hover to inspect time · freq · dB</span>
           </div>
-          <canvas id="spectrogramCanvas" height="250"></canvas>
+          <div class="canvas-wrapper">
+            <canvas id="spectrogramCanvas"></canvas>
+          </div>
         </section>
 
         <!-- 6-Band Energy Meters + Radar -->
@@ -145,7 +151,9 @@
           </div>
           <div class="band-radar-split">
             <div id="bandMeters" class="band-meters"></div>
-            <canvas id="radarCanvas" height="210"></canvas>
+            <div class="canvas-wrapper canvas-wrapper--radar">
+              <canvas id="radarCanvas"></canvas>
+            </div>
           </div>
         </section>
 
@@ -170,7 +178,9 @@
               <input id="highCutoffSlider" type="range" min="150" max="16000" step="20" value="4000" />
             </label>
           </div>
-          <canvas id="filterCanvas" height="190"></canvas>
+          <div class="canvas-wrapper canvas-wrapper--filter">
+            <canvas id="filterCanvas"></canvas>
+          </div>
         </section>
       </main>
     </div>
