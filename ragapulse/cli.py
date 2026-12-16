@@ -12,6 +12,7 @@ from rich.console import Console
 
 from ragapulse.audio_io import SUPPORTED_EXTENSIONS, generate_demo_samples, load_audio
 from ragapulse.classifier import classify_track, query_ollama_insight
+from ragapulse.desktop_app import launch_desktop_app
 from ragapulse.dsp_engine import analyze_audio
 from ragapulse.terminal_viz import render_batch_table, render_play_viz, render_track_report
 
@@ -185,3 +186,28 @@ def serve(
     """Launch the RagaPulse interactive FastAPI + Canvas Web Studio."""
     console.print(f"[bold cyan]Starting RagaPulse Web Studio at http://{host}:{port}[/]")
     uvicorn.run("ragapulse.web_app:app", host=host, port=port, reload=False)
+
+
+@app.command("app")
+def desktop_app(
+    host: Annotated[
+        str, typer.Option("--host", help="Bind host for the embedded FastAPI backend.")
+    ] = "127.0.0.1",
+    port: Annotated[
+        int, typer.Option("--port", help="Bind port (0 picks a free port automatically).")
+    ] = 0,
+    headless_check: Annotated[
+        bool,
+        typer.Option(
+            "--headless-check",
+            help="Start backend, verify HTTP 200 health endpoints, and exit without GUI.",
+        ),
+    ] = False,
+) -> None:
+    """Launch RagaPulse as a native Desktop Window via PyWebView."""
+    launch_desktop_app(host=host, port=port, headless_check=headless_check)
+
+
+def serve_entrypoint() -> None:
+    """Console script entrypoint for `ragapulse-web`."""
+    typer.run(serve)

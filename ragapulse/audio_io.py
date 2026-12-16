@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
+import io
 import shutil
 import subprocess
-import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -14,7 +14,7 @@ import soundfile as sf
 from scipy.io import wavfile
 from scipy.signal import chirp
 
-SUPPORTED_EXTENSIONS = {".wav", ".flac", ".ogg", ".mp3"}
+SUPPORTED_EXTENSIONS = {".wav", ".flac", ".ogg", ".mp3", ".mp4", ".m4a", ".aac"}
 DEFAULT_SAMPLE_RATE = 44100
 
 
@@ -71,33 +71,62 @@ def _extract_tags(path: Path) -> dict[str, str]:
     return tags
 
 
+def get_ffmpeg_exe() -> str | None:
+    """Return path to bundled imageio-ffmpeg binary, falling back to system PATH."""
+    try:
+        import imageio_ffmpeg
+
+        bundled = imageio_ffmpeg.get_ffmpeg_exe()
+        if bundled and Path(bundled).is_file():
+            return bundled
+    except Exception:
+        pass
+    return shutil.which("ffmpeg")
+
+
 def _decode_with_ffmpeg(path: Path) -> tuple[np.ndarray, int]:
-    """Decode compressed audio to WAV via ffmpeg if installed on PATH."""
-    ffmpeg_bin = shutil.which("ffmpeg")
+    """Decode compressed/container audio (.mp4/.m4a/.aac/.mp3) in memory via ffmpeg."""
+    ffmpeg_bin = get_ffmpeg_exe()
     if not ffmpeg_bin:
         raise RuntimeError(
             f"Could not decode '{path.name}' with soundfile and ffmpeg is not available."
         )
-    with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tmp:
-        tmp_path = Path(tmp.name)
-    try:
-        proc = subprocess.run(
-            [ffmpeg_bin, "-y", "-i", str(path), "-f", "wav", str(tmp_path)],
-            capture_output=True,
-            text=True,
-            timeout=30,
-            check=False,
-        )
-        if proc.returncode != 0:
-            raise RuntimeError(f"ffmpeg failed decoding '{path.name}': {proc.stderr.strip()}")
-        data, sr = sf.read(tmp_path, dtype="float32", always_2d=True)
-        return data, int(sr)
-    finally:
-        tmp_path.unlink(missing_ok=True)
+    proc = subprocess.run(
+        [
+            ffmpeg_bin,
+            "-y",
+            "-i",
+            str(path),
+            "-vn",
+            "-f",
+            "wav",
+            "-acodec",
+            "pcm_s16le",
+            "-ar",
+            str(DEFAULT_SAMPLE_RATE),
+            "pipe:1",
+        ],
+        capture_output=True,
+        timeout=60,
+        check=False,
+    )
+    if proc.returncode != 0 or not proc.stdout:
+        err = proc.stderr.decode("utf-8", errors="replace").strip()
+        raise RuntimeError(f"ffmpeg failed decoding '{path.name}': {err}")
+    data, sr = sf.read(io.BytesIO(proc.stdout), dtype="float32", always_2d=True)
+    return data, int(sr)
+
+
+def transcode_to_wav_bytes(file_path: str | Path) -> bytes:
+    """Load any supported audio/video-audio file and encode seekable PCM_16 WAV bytes."""
+    audio = load_audio(file_path)
+    buf = io.BytesIO()
+    sf.write(buf, audio.stereo, audio.sample_rate, format="WAV", subtype="PCM_16")
+    return buf.getvalue()
 
 
 def load_audio(file_path: str | Path) -> AudioData:
-    """Load WAV, FLAC, OGG, or MP3 into a normalized mono/stereo float32 AudioData object."""
+    """Load WAV, FLAC, OGG, MP3, MP4, M4A, or AAC into normalized float32 AudioData."""
     path = Path(file_path)
     if not path.exists() or not path.is_file():
         raise FileNotFoundError(f"Audio file not found: {path}")
@@ -306,7 +335,10 @@ def _synthesize_chirp_diagnostic(
     return stereo
 
 
-def generate_demo_samples(output_dir: str | Path = Path("samples")) -> list[Path]:
+def generate_demo_samples(
+    output_dir: str | Path = Path("samples"),
+    include_mp3: bool = False,
+) -> list[Path]:
     """Generate 3 synthetic 10-second 44.1 kHz WAV test tracks in output_dir."""
     out_path = Path(output_dir)
     out_path.mkdir(parents=True, exist_ok=True)
@@ -324,8 +356,8 @@ def generate_demo_samples(output_dir: str | Path = Path("samples")) -> list[Path
         sf.write(target, audio, DEFAULT_SAMPLE_RATE, subtype="PCM_16")
         created_paths.append(target)
 
-    # Optional MP3 export of the first track if ffmpeg is present
-    ffmpeg_bin = shutil.which("ffmpeg")
+    # Optional MP3 export of the first track when explicitly requested
+    ffmpeg_bin = get_ffmpeg_exe() if include_mp3 else None
     if ffmpeg_bin and created_paths:
         mp3_target = out_path / "01_synth_arpeggio_128bpm.mp3"
         proc = subprocess.run(

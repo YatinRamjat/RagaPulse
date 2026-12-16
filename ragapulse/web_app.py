@@ -8,10 +8,10 @@ from pathlib import Path
 from typing import Annotated, Any
 
 from fastapi import FastAPI, File, HTTPException, Query, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from ragapulse.audio_io import SUPPORTED_EXTENSIONS, load_audio
+from ragapulse.audio_io import SUPPORTED_EXTENSIONS, load_audio, transcode_to_wav_bytes
 from ragapulse.classifier import classify_track
 from ragapulse.dsp_engine import FilterMode, analyze_audio, compare_filtered_spectrum
 
@@ -25,7 +25,12 @@ MEDIA_TYPES = {
     ".mp3": "audio/mpeg",
     ".flac": "audio/flac",
     ".ogg": "audio/ogg",
+    ".mp4": "audio/mp4",
+    ".m4a": "audio/mp4",
+    ".aac": "audio/aac",
 }
+
+TRANSCODE_TO_WAV_EXTS = {".mp4", ".aac"}
 
 
 def _safe_filename(name: str) -> str:
@@ -138,9 +143,22 @@ def create_app(
         )
 
     @api.get("/api/audio/{filename}")
-    def stream_audio(filename: str) -> FileResponse:
+    def stream_audio(
+        filename: str,
+        transcode: Annotated[bool, Query(description="Force WAV transcode for playback")] = False,
+    ) -> Response:
         track_path = _resolve_track_path(filename)
         ext = track_path.suffix.lower()
+        if transcode or ext in TRANSCODE_TO_WAV_EXTS:
+            wav_bytes = transcode_to_wav_bytes(track_path)
+            return Response(
+                content=wav_bytes,
+                media_type="audio/wav",
+                headers={
+                    "Content-Disposition": f'inline; filename="{track_path.stem}.wav"',
+                    "Accept-Ranges": "bytes",
+                },
+            )
         media_type = MEDIA_TYPES.get(ext) or mimetypes.guess_type(track_path)[0] or "audio/wav"
         return FileResponse(track_path, media_type=media_type, filename=track_path.name)
 
