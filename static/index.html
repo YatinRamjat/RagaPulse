@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RagaPulse — DSP Audio Analyzer &amp; Spectrum Studio</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="studio-shell">
+    <!-- Top Studio Transport Bar -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-pulse"></div>
+        <div>
+          <h1>RagaPulse</h1>
+          <span class="subtitle">DSP Audio Analyzer &amp; Spectrum Workstation</span>
+        </div>
+      </div>
+
+      <div class="transport">
+        <button id="playBtn" class="btn btn-primary" disabled>
+          <span id="playIcon">▶</span> <span id="playLabel">Play</span>
+        </button>
+        <div class="time-readout">
+          <span id="currentTime">00:00.0</span>
+          <span class="sep">/</span>
+          <span id="totalTime">00:00.0</span>
+        </div>
+        <div class="volume-box">
+          <label for="volumeSlider">Gain</label>
+          <input id="volumeSlider" type="range" min="0" max="1" step="0.01" value="0.85" />
+        </div>
+        <span id="statusPill" class="pill pill-idle">IDLE</span>
+      </div>
+    </header>
+
+    <div class="workspace">
+      <!-- Left Sidebar -->
+      <aside class="sidebar">
+        <section class="panel">
+          <div class="panel-header">
+            <h2>Track Library</h2>
+            <span id="trackCount" class="badge">0</span>
+          </div>
+          <ul id="trackList" class="track-list"></ul>
+
+          <div id="dropZone" class="drop-zone">
+            <input id="fileInput" type="file" accept=".wav,.mp3,.flac,.ogg" hidden />
+            <p class="drop-title">Drop Audio File Here</p>
+            <p class="drop-sub">WAV · MP3 · FLAC · OGG (or click to browse)</p>
+          </div>
+        </section>
+
+        <section class="panel">
+          <div class="panel-header">
+            <h2>Acoustic Profile</h2>
+            <span id="profileBadge" class="badge badge-accent">—</span>
+          </div>
+          <div id="tagContainer" class="tag-list"></div>
+          <p id="profileSummary" class="summary-text">Select a track to compute DSP features.</p>
+
+          <div class="score-bars">
+            <div class="score-row">
+              <div class="score-label"><span>Brightness</span><span id="scoreBrightVal">0</span></div>
+              <div class="progress-track"><div id="scoreBrightBar" class="progress-fill fill-amber"></div></div>
+            </div>
+            <div class="score-row">
+              <div class="score-label"><span>Bass Weight</span><span id="scoreBassVal">0</span></div>
+              <div class="progress-track"><div id="scoreBassBar" class="progress-fill fill-magenta"></div></div>
+            </div>
+            <div class="score-row">
+              <div class="score-label"><span>Rhythmic Drive</span><span id="scoreDriveVal">0</span></div>
+              <div class="progress-track"><div id="scoreDriveBar" class="progress-fill fill-green"></div></div>
+            </div>
+          </div>
+        </section>
+
+        <section class="panel">
+          <div class="panel-header">
+            <h2>DSP Telemetry</h2>
+          </div>
+          <div class="kpi-grid">
+            <div class="kpi">
+              <span class="kpi-label">BPM</span>
+              <span id="kpiBpm" class="kpi-value">—</span>
+            </div>
+            <div class="kpi">
+              <span class="kpi-label">Centroid</span>
+              <span id="kpiCentroid" class="kpi-value">—</span>
+            </div>
+            <div class="kpi">
+              <span class="kpi-label">Rolloff 85%</span>
+              <span id="kpiRolloff" class="kpi-value">—</span>
+            </div>
+            <div class="kpi">
+              <span class="kpi-label">Crest Factor</span>
+              <span id="kpiCrest" class="kpi-value">—</span>
+            </div>
+            <div class="kpi">
+              <span class="kpi-label">RMS / Peak</span>
+              <span id="kpiRms" class="kpi-value">—</span>
+            </div>
+            <div class="kpi">
+              <span class="kpi-label">ZCR</span>
+              <span id="kpiZcr" class="kpi-value">—</span>
+            </div>
+          </div>
+        </section>
+      </aside>
+
+      <!-- Main Visualization Grid -->
+      <main class="canvas-grid">
+        <!-- Waveform Scrubber -->
+        <section class="panel span-2">
+          <div class="panel-header">
+            <h2>Waveform Envelope &amp; Onset Transients</h2>
+            <span class="hint">Click waveform to seek playhead</span>
+          </div>
+          <canvas id="waveformCanvas" height="110"></canvas>
+        </section>
+
+        <!-- Real-time 60fps FFT Spectrum -->
+        <section class="panel">
+          <div class="panel-header">
+            <h2>Real-Time 60fps FFT Analyzer</h2>
+            <span id="fftModeBadge" class="badge">Static DSP</span>
+          </div>
+          <canvas id="fftCanvas" height="250"></canvas>
+        </section>
+
+        <!-- STFT Spectrogram Heatmap -->
+        <section class="panel">
+          <div class="panel-header">
+            <h2>STFT Spectrogram Heatmap</h2>
+            <span id="specHover" class="hint">Hover to inspect time · freq · dB</span>
+          </div>
+          <canvas id="spectrogramCanvas" height="250"></canvas>
+        </section>
+
+        <!-- 6-Band Energy Meters + Radar -->
+        <section class="panel">
+          <div class="panel-header">
+            <h2>6-Band Frequency Energy &amp; Sonic Radar</h2>
+          </div>
+          <div class="band-radar-split">
+            <div id="bandMeters" class="band-meters"></div>
+            <canvas id="radarCanvas" height="210"></canvas>
+          </div>
+        </section>
+
+        <!-- Butterworth Filter Playground -->
+        <section class="panel">
+          <div class="panel-header">
+            <h2>Butterworth Filter Playground</h2>
+            <div class="filter-pills" id="filterPills">
+              <button data-mode="raw" class="pill-btn active">Raw</button>
+              <button data-mode="lowpass" class="pill-btn">Low-Pass</button>
+              <button data-mode="highpass" class="pill-btn">High-Pass</button>
+              <button data-mode="bandpass" class="pill-btn">Band-Pass</button>
+            </div>
+          </div>
+          <div class="filter-controls">
+            <label>
+              Cutoff: <strong id="cutoffLabel">800 Hz</strong>
+              <input id="cutoffSlider" type="range" min="40" max="12000" step="10" value="800" />
+            </label>
+            <label id="highCutoffWrap" class="hidden">
+              High Cutoff: <strong id="highCutoffLabel">4000 Hz</strong>
+              <input id="highCutoffSlider" type="range" min="150" max="16000" step="20" value="4000" />
+            </label>
+          </div>
+          <canvas id="filterCanvas" height="190"></canvas>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <audio id="audioPlayer" crossorigin="anonymous"></audio>
+  <script src="/static/app.js"></script>
+</body>
+</html>
