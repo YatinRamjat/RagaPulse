@@ -1,8 +1,10 @@
-"""Unit tests for acoustic track classification and Ollama fallback."""
+"""Unit tests for acoustic track classification and Ollama integration/fallback."""
 
 from pathlib import Path
 
+import httpx
 import numpy as np
+import pytest
 
 from ragapulse.audio_io import load_audio
 from ragapulse.classifier import classify_track, query_ollama_insight
@@ -27,15 +29,15 @@ def test_classifier_profiles_on_samples() -> None:
     assert chirp_prof.brightness_score > sub_prof.brightness_score
 
 
-def test_classifier_silent_and_ollama_fallback() -> None:
-    """Verify silent track handling and graceful Ollama connection fallback."""
+def test_classifier_silent_and_ollama_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Verify silent track handling, Ollama offline fallback, and Ollama success path."""
     sr = 44100
     silent_analysis = analyze_audio(np.zeros(sr, dtype=np.float32), sr)
     profile = classify_track(silent_analysis)
     assert profile.primary_profile == "Silent / Minimal Signal"
     assert profile.brightness_score == 0.0
 
-    # Use an unlikely closed port with short timeout to verify graceful fallback
+    # Offline Ollama connection fallback
     fallback = query_ollama_insight(
         silent_analysis,
         profile,
@@ -45,3 +47,16 @@ def test_classifier_silent_and_ollama_fallback() -> None:
     assert fallback.source == "heuristic-fallback"
     assert fallback.llm_insight is not None
     assert "unavailable" in fallback.llm_insight.lower()
+
+    # Mocked Ollama success path
+    class _MockResp:
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self) -> dict[str, str]:
+            return {"response": "Clean silent noise floor with ample headroom."}
+
+    monkeypatch.setattr(httpx, "post", lambda *args, **kwargs: _MockResp())
+    enriched = query_ollama_insight(silent_analysis, profile, model="llama3.2")
+    assert enriched.source == "ollama:llama3.2"
+    assert enriched.llm_insight == "Clean silent noise floor with ample headroom."

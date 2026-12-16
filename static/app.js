@@ -18,6 +18,7 @@ const state = {
   specCacheCanvas: null,
   specCacheTrack: null,
   specCacheSizeKey: null,
+  loadSeq: 0,
 };
 
 const els = {
@@ -174,6 +175,7 @@ function renderTrackList() {
 }
 
 async function selectTrack(filename) {
+  const seq = ++state.loadSeq;
   state.currentTrack = filename;
   state.peaksDb.fill(-85);
   state.specCacheCanvas = null;
@@ -186,12 +188,16 @@ async function selectTrack(filename) {
   els.playBtn.disabled = false;
   els.playIcon.textContent = "▶";
   els.playLabel.textContent = "Play";
+  els.statusPill.textContent = "ANALYZING";
+  els.statusPill.className = "pill pill-idle";
 
   const [anaRes] = await Promise.all([
     fetch(`/api/analyze/${encodeURIComponent(filename)}`),
     refreshFilterComparison(),
   ]);
+  if (seq !== state.loadSeq) return;
   state.analysisData = await anaRes.json();
+  els.statusPill.textContent = "IDLE";
   updateDashboardUI();
   renderAllCanvases();
 }

@@ -7,7 +7,7 @@ import re
 from pathlib import Path
 from typing import Annotated, Any
 
-from fastapi import FastAPI, File, HTTPException, Query, UploadFile
+from fastapi import FastAPI, File, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
 
@@ -63,6 +63,8 @@ def create_app(
 
     if st_dir.exists():
         api.mount("/static", StaticFiles(directory=str(st_dir)), name="static")
+
+    wav_cache: dict[tuple[str, int], bytes] = {}
 
     def _resolve_track_path(filename: str) -> Path:
         safe_name = Path(filename).name
@@ -145,19 +147,49 @@ def create_app(
     @api.get("/api/audio/{filename}")
     def stream_audio(
         filename: str,
+        request: Request,
         transcode: Annotated[bool, Query(description="Force WAV transcode for playback")] = False,
     ) -> Response:
         track_path = _resolve_track_path(filename)
         ext = track_path.suffix.lower()
         if transcode or ext in TRANSCODE_TO_WAV_EXTS:
-            wav_bytes = transcode_to_wav_bytes(track_path)
+            stat = track_path.stat()
+            cache_key = (str(track_path), stat.st_mtime_ns)
+            wav_bytes = wav_cache.get(cache_key)
+            if wav_bytes is None:
+                wav_bytes = transcode_to_wav_bytes(track_path)
+                if len(wav_cache) >= 8:
+                    wav_cache.clear()
+                wav_cache[cache_key] = wav_bytes
+
+            total_len = len(wav_bytes)
+            base_headers = {
+                "Content-Disposition": f'inline; filename="{track_path.stem}.wav"',
+                "Accept-Ranges": "bytes",
+            }
+            range_hdr = request.headers.get("range")
+            if range_hdr and range_hdr.startswith("bytes="):
+                spec = range_hdr.removeprefix("bytes=").split(",")[0].strip()
+                start_s, _, end_s = spec.partition("-")
+                start = int(start_s) if start_s else 0
+                end = int(end_s) if end_s else total_len - 1
+                start = max(0, min(start, total_len - 1))
+                end = max(start, min(end, total_len - 1))
+                chunk = wav_bytes[start : end + 1]
+                return Response(
+                    content=chunk,
+                    status_code=206,
+                    media_type="audio/wav",
+                    headers={
+                        **base_headers,
+                        "Content-Range": f"bytes {start}-{end}/{total_len}",
+                        "Content-Length": str(len(chunk)),
+                    },
+                )
             return Response(
                 content=wav_bytes,
                 media_type="audio/wav",
-                headers={
-                    "Content-Disposition": f'inline; filename="{track_path.stem}.wav"',
-                    "Accept-Ranges": "bytes",
-                },
+                headers={**base_headers, "Content-Length": str(total_len)},
             )
         media_type = MEDIA_TYPES.get(ext) or mimetypes.guess_type(track_path)[0] or "audio/wav"
         return FileResponse(track_path, media_type=media_type, filename=track_path.name)
