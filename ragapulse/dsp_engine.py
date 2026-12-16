@@ -235,24 +235,24 @@ def compute_spectral_centroid_and_rolloff(
     magnitudes: np.ndarray,
     rolloff_percent: float = 0.85,
 ) -> tuple[float, float]:
-    """Compute Spectral Centroid (Hz) and Spectral Rolloff (Hz) at rolloff_percent energy."""
+    """Compute Power Spectral Centroid (Hz) and Spectral Rolloff (Hz) at rolloff_percent."""
     mag = np.asarray(magnitudes, dtype=np.float64)
-    mag_sum = float(np.sum(mag))
-    if mag_sum <= EPS:
+    audible = freqs <= 20000.0
+    f_use = freqs[audible] if np.any(audible) else freqs
+    m_use = mag[audible] if np.any(audible) else mag
+
+    power = m_use**2
+    total_energy = float(np.sum(power))
+    if total_energy <= EPS:
         return 0.0, 0.0
 
-    centroid = float(np.sum(freqs * mag) / mag_sum)
+    centroid = float(np.sum(f_use * power) / total_energy)
 
-    power = mag**2
     cum_energy = np.cumsum(power)
-    total_energy = float(cum_energy[-1])
-    if total_energy <= EPS:
-        return round(centroid, 2), 0.0
-
     threshold = rolloff_percent * total_energy
     idx = int(np.searchsorted(cum_energy, threshold, side="left"))
-    idx = min(idx, len(freqs) - 1)
-    rolloff = float(freqs[idx])
+    idx = min(idx, len(f_use) - 1)
+    rolloff = float(f_use[idx])
     return round(centroid, 2), round(rolloff, 2)
 
 
