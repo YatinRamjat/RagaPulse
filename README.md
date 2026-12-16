@@ -1,150 +1,172 @@
 # RagaPulse
 
-**RagaPulse** is a modular Python Digital Signal Processing (DSP) audio analyzer, Rich terminal spectrum visualizer, and interactive FastAPI + HTML5 Canvas DSP studio.
+> **Precision Digital Signal Processing (DSP) audio analyzer, Rich terminal spectrum visualizer, interactive Web Studio, and native Desktop workstation in Python.**
 
-It converts raw audio (`.wav`, `.flac`, `.ogg`, `.mp3`) into spectral, temporal, and rhythmic telemetry—including Hann-windowed FFT, STFT spectrograms, 6-band energy splits, autocorrelation BPM estimation, zero-phase Butterworth filter comparisons, and deterministic acoustic profiling (with optional local Ollama LLM enrichment).
+[![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
+[![FastAPI](https://img.shields.io/badge/FastAPI-0.111%2B-009688?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
+[![NumPy & SciPy](https://img.shields.io/badge/DSP-NumPy%20%7C%20SciPy-013243?logo=scipy&logoColor=white)](https://scipy.org/)
+[![Rich CLI](https://img.shields.io/badge/CLI-Typer%20%2B%20Rich-06B6D4)](https://rich.readthedocs.io/)
+[![PyWebView](https://img.shields.io/badge/Desktop-PyWebView-8B5CF6)](https://pywebview.flowrl.com/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-10B981.svg)](LICENSE)
+
+---
+
+## Overview & Key Capabilities
+
+**RagaPulse** transforms raw audio files into spectral, temporal, and rhythmic telemetry across three synchronized interfaces—with **zero external system `ffmpeg` installation required** (`imageio-ffmpeg` is bundled directly into the Python environment):
+
+1. **Native Desktop App (`ragapulse-app`)**
+   - Launches an embedded FastAPI backend on an ephemeral localhost port and opens a native dark-mode desktop window (`1360x860`) via **PyWebView** (with automatic browser fallback if WebView2 is unavailable).
+2. **Interactive Browser Web Studio (`ragapulse-web`)**
+   - **Real-Time 60fps FFT & Peak-Hold Visualizer**: Powered by Web Audio API `AnalyserNode` synced with HTML5 `<audio>` playback.
+   - **Interactive STFT Spectrogram Heatmap**: Perceptual inferno colormap with live playhead and hover `(time, Hz, dB)` readout.
+   - **Waveform & Onset Scrubber**: DPR-locked responsive HTML5 `<canvas>` containers with click-to-seek across short clips and multi-minute songs.
+   - **6-Band Frequency Meters & Sonic Radar**: Visualizes Brightness, Bass Weight, Rhythmic Drive, Crest Factor, and ZCR.
+   - **Butterworth Filter Playground**: Switch between `Raw`, `Low-Pass`, `High-Pass`, and `Band-Pass` modes with real-time `BiquadFilterNode` playback filtering and Python SOS frequency response overlays.
+   - **Drag-and-Drop Media Upload**: Supports `.wav`, `.flac`, `.ogg`, `.mp3`, `.mp4`, `.m4a`, and `.aac` (with automatic HTTP `206` byte-range WAV streaming).
+3. **Rich Terminal CLI (`ragapulse`)**
+   - Multi-panel track telemetry (`analyze`), sortable multi-track batch tables + JSON export (`batch`), and frame-synced terminal spectrum monitoring (`play-viz`).
+   - Built-in synthetic multi-frequency test signal generator (`generate-samples`) and optional local **Ollama** (`localhost:11434`) mastering commentary (`--ollama`) with a 2-second timeout fallback.
 
 ---
 
 ## Architecture
 
-```text
-RagaPulse/
-├── ragapulse/
-│   ├── __init__.py
-│   ├── __main__.py          # Entry point for `python -m ragapulse`
-│   ├── audio_io.py          # Audio loader (WAV/FLAC/OGG/MP3) + synthetic sample generator
-│   ├── dsp_engine.py        # FFT, STFT spectrogram, 6-band split, centroid/rolloff/ZCR, BPM, SOS filters
-│   ├── classifier.py        # Acoustic profile & 0-100 scoring + optional Ollama hook
-│   ├── terminal_viz.py      # Rich panels, batch comparison table & live spectrum monitor
-│   ├── cli.py               # Typer CLI (analyze, batch, play-viz, generate-samples, serve)
-│   └── web_app.py           # FastAPI REST API + static studio server
-├── static/
-│   ├── index.html           # Dark-mode DSP Workstation UI
-│   ├── styles.css           # Studio layout & responsive CSS grid
-│   └── app.js               # HTML5 Canvas visualizers + Web Audio API AnalyserNode/BiquadFilter
-├── samples/                 # Standalone synthetic 44.1 kHz test tracks
-└── tests/                   # Pytest suite (audio I/O, DSP math, classifier, CLI, FastAPI)
+```mermaid
+flowchart LR
+    A["Audio Media<br/>WAV · FLAC · OGG · MP3 · MP4 · M4A · AAC"] --> B["Audio I/O<br/>soundfile + bundled imageio-ffmpeg + mutagen"]
+    B --> C["Core DSP Engine<br/>Welch FFT · STFT · 6-Band Split · BPM · SOS Filters"]
+    C --> D["Acoustic Classifier<br/>Deterministic Heuristic + Optional Ollama"]
+    D --> E["Typer + Rich CLI<br/>analyze · batch · play-viz"]
+    D --> F["FastAPI REST Backend<br/>JSON Telemetry · Filter API · Range Audio"]
+    F --> G["Web Studio UI<br/>HTML5 Canvas + Web Audio API"]
+    F --> H["Native Desktop App<br/>PyWebView Window"]
 ```
 
 ---
 
-## DSP Pipeline & Mathematical Summary
+## DSP Pipeline & Mathematical Reference
 
-1. **Hann-Windowed Welch FFT & Log Spectrum**:
-   Audio is segmented into overlapping Hann-windowed frames (`n_fft = 8192`), transformed via `scipy.fft.rfft`, power-averaged across frames, and converted to dBFS:
-   $$M_{\text{dB}}(f) = 20 \log_{10}(\max(|X(f)|, 10^{-6}))$$
-   For visualizers, bins are aggregated into 64 logarithmically spaced bands from `20 Hz` to `20 kHz`.
-
-2. **6-Band Frequency Energy Split**:
-   Spectral power $|X(f)|^2$ is integrated across six perceptual bands:
-   - **Sub-Bass** (`20–60 Hz`)
-   - **Bass** (`60–250 Hz`)
-   - **Low-Mid** (`250–500 Hz`)
-   - **Mid/Vocals** (`500 Hz–2 kHz`)
-   - **Presence** (`2–6 kHz`)
-   - **Brilliance/Air** (`6–20 kHz`)
-
-3. **Spectral Centroid & 85% Rolloff**:
-   - **Power Spectral Centroid**: $C = \frac{\sum f \cdot |X(f)|^2}{\sum |X(f)|^2}$ (brightness in Hz).
-   - **Spectral Rolloff**: Frequency $f_r$ below which $85\%$ of cumulative spectral power resides.
-   - **Zero-Crossing Rate (ZCR)**: Rate of adjacent sign changes indicating percussiveness/noisiness.
-
-4. **STFT Time-Frequency Spectrogram**:
-   Computed via `scipy.signal.stft` (`nperseg = 1024`, 75% overlap, Hann window) and downsampled onto a logarithmic frequency grid for JSON export and Canvas heatmap rendering.
-
-5. **Onset Envelope & Autocorrelation BPM Estimator**:
-   Positive half-wave rectified log-magnitude spectral flux (weighted with low-band kick flux) forms the onset strength envelope. Normalized autocorrelation over lags corresponding to `65–185 BPM`, combined with a gentle log-normal tempo prior and parabolic peak interpolation, yields sub-frame tempo estimates.
-
-6. **Zero-Phase Butterworth Filters**:
-   `scipy.signal.butter(..., output="sos")` + `sosfiltfilt` implements numerically stable 4th-order Low-Pass, High-Pass, and Band-Pass filters for raw-vs-filtered spectrum inspection.
+| Stage / Metric | Algorithm & Implementation | Engineering Purpose |
+| :--- | :--- | :--- |
+| **Windowed FFT** | Overlapping Hann-windowed Welch `rfft` (`n_fft = 8192`), `20 log10(|X|)` | Full-track power spectral density & 64-bar log spectrum (`20 Hz–20 kHz`) |
+| **6-Band Energy Split** | Integrated `|X(f)|^2` across Sub-Bass (`20–60`), Bass (`60–250`), Low-Mid (`250–500`), Mid/Vocals (`500–2k`), Presence (`2k–6k`), Brilliance (`6k–20k` Hz) | Normalized tonal balance (`%`) and per-band levels (`dB`) |
+| **STFT Spectrogram** | `scipy.signal.stft` (`nperseg = 1024`, 75% overlap, Hann) downsampled onto log frequency grid | Time-frequency heatmap matrix for JSON & Canvas rendering |
+| **Spectral Centroid** | Power-weighted mean frequency $\sum f \cdot |X(f)|^2 / \sum |X(f)|^2$ | Perceived tonal brightness (`Hz`) |
+| **Spectral Rolloff (85%)** | Cumulative spectral energy threshold $f_r$ containing 85% of total power | Upper-frequency energy concentration (`Hz`) |
+| **Zero-Crossing Rate** | Normalized sign-change fraction across samples | Percussiveness, sibilance, and noise content indicator |
+| **Dynamics & Crest Factor** | Peak dBFS, RMS dBFS, `Peak - RMS`, and 95th–10th percentile active-frame RMS spread | Headroom, punch, and loudness compression diagnostics |
+| **Tempo & Onset Envelope** | Positive half-wave log-magnitude spectral flux + low-band flux + autocorrelation (`65–185 BPM`) with log-normal prior & parabolic peak refinement | Beat transient envelope and tempo (`BPM`) estimation |
+| **Digital Filter Preview** | 4th-order `scipy.signal.butter(..., output="sos")` + zero-phase `sosfiltfilt` | Numerically stable Low-Pass, High-Pass, and Band-Pass spectrum comparison |
 
 ---
 
-## Installation
+## Quickstart & Installation
 
-Create and activate an isolated virtual environment inside the repository:
+`imageio-ffmpeg` bundles a static `ffmpeg` binary inside `.venv`, so no system-wide `ffmpeg` setup is required.
 
 ```powershell
+# 1. Clone and enter the repository
+git clone https://github.com/your-username/RagaPulse.git
+cd RagaPulse
+
+# 2. Create and activate an isolated virtual environment
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install --upgrade pip
-.\.venv\Scripts\pip.exe install -r requirements.txt
+
+# 3. Install RagaPulse in editable mode with all media, web, desktop, and dev dependencies
+.\.venv\Scripts\pip.exe install -e .[dev]
 ```
 
-Generate the 3 standalone synthetic test tracks in `.\samples\`:
+*(Optional)* Regenerate the 3 synthetic 44.1 kHz WAV diagnostic tracks in `.\samples\`:
 
 ```powershell
-.\.venv\Scripts\python.exe -m ragapulse generate-samples
+.\.venv\Scripts\ragapulse.exe generate-samples
 ```
 
 ---
 
-## CLI Usage & Terminal Preview
+## Launching RagaPulse
 
+### 1. Native Desktop App
 ```powershell
-# Analyze a single audio track with multi-panel Rich report
-.\.venv\Scripts\python.exe -m ragapulse analyze samples/01_synth_arpeggio_128bpm.wav
-
-# Analyze and export full DSP telemetry to JSON (optionally enrich via local Ollama)
-.\.venv\Scripts\python.exe -m ragapulse analyze samples/01_synth_arpeggio_128bpm.wav --export-json out.json
-
-# Batch-scan a folder, print sortable summary table, and save analysis_report.json
-.\.venv\Scripts\python.exe -m ragapulse batch samples --sort-by bpm
-
-# Real-time terminal spectrum monitor (--headless for non-interactive/CI snapshots)
-.\.venv\Scripts\python.exe -m ragapulse play-viz samples/03_frequency_sweep_chirp.wav --duration 3
+.\.venv\Scripts\ragapulse-app.exe
+# Or via Python module:
+.\.venv\Scripts\python.exe -m ragapulse app
 ```
 
-### Sample Terminal Output
-
-```text
-┌────────────────────────── RagaPulse DSP Analyzer ───────────────────────────┐
-│ 01_synth_arpeggio_128bpm.wav  (WAV · 44,100 Hz · 2ch · 10.00s)              │
-│ Profile: High-Energy Percussive    128 BPM    Warm Low-End                  │
-└─────────────────────────────────────────────────────────────────────────────┘
-              RagaPulse Batch Analysis (3 tracks, sorted by bpm)
-┌──────────────────────────────┬───────┬───────┬──────────┬──────┬────────┬─────────────────────────┐
-│ Track                        │   Dur │   BPM │ Centroid │ Bass │ Bright │ Profile                 │
-├──────────────────────────────┼───────┼───────┼──────────┼──────┼────────┼─────────────────────────┤
-│ 01_synth_arpeggio_128bpm.wav │ 10.0s │ 128.4 │   773 Hz │  100 │     15 │ High-Energy Percussive  │
-│ 02_sub_bass_ambient_90bpm…   │ 10.0s │ 126.1 │    71 Hz │  100 │      1 │ Warm Sub-Bass Groove    │
-│ 03_frequency_sweep_chirp.wav │ 10.0s │ 117.4 │ 2,260 Hz │   48 │     58 │ Bright Melodic/Vocal    │
-└──────────────────────────────┴───────┴───────┴──────────┴──────┴────────┴─────────────────────────┘
-```
-
----
-
-## Web Studio
-
-Launch the FastAPI + HTML5 Canvas DSP Workstation:
-
+### 2. Browser Web Studio
 ```powershell
+.\.venv\Scripts\ragapulse-web.exe --host 127.0.0.1 --port 8000
+# Or via Python module:
 .\.venv\Scripts\python.exe -m ragapulse serve --host 127.0.0.1 --port 8000
 ```
+Open **`http://127.0.0.1:8000`** in your browser.
 
-Then open `http://127.0.0.1:8000` in your browser.
+### 3. Terminal CLI
+```powershell
+# Multi-panel Rich DSP report for a single audio track
+.\.venv\Scripts\ragapulse.exe analyze samples/01_synth_arpeggio_128bpm.wav
 
-### Web Studio Capabilities
-- **60fps Real-Time FFT Spectrum & Peak-Hold**: Driven by Web Audio API `AnalyserNode` synced with HTML5 `<audio>` playback.
-- **Interactive STFT Spectrogram Heatmap**: Perceptual inferno colormap with live playhead and hover crosshair `(time, Hz, dB)`.
-- **Waveform & Onset Scrubber**: Click anywhere on the waveform to seek.
-- **6-Band Energy Meters & Sonic Radar**: Visualizes Brightness, Bass Weight, Rhythmic Drive, Crest Factor, and ZCR.
-- **Butterworth Filter Playground**: Toggle `Raw` / `Low-Pass` / `High-Pass` / `Band-Pass` with live cutoff sliders, comparing Python SOS-filtered spectra while filtering real-time audio playback.
-- **Drag-and-Drop Upload**: Upload local `.wav`, `.mp3`, `.flac`, or `.ogg` tracks into `.\uploads\`.
+# Export full DSP telemetry JSON (and optionally query local Ollama)
+.\.venv\Scripts\ragapulse.exe analyze samples/01_synth_arpeggio_128bpm.wav --export-json report.json --ollama
 
-### REST API Endpoints
-| Method | Endpoint | Description |
-| :--- | :--- | :--- |
-| `GET` | `/` | Serves the interactive Web Studio UI |
-| `GET` | `/api/tracks` | Lists available sample and uploaded tracks |
-| `GET` | `/api/analyze/{filename}` | Full DSP analysis, bands, spectrogram, and acoustic profile |
-| `GET` | `/api/filter/{filename}?mode=lowpass&cutoff=800` | Raw vs. Butterworth-filtered spectrum comparison |
-| `GET` | `/api/audio/{filename}` | Streams audio file for browser playback |
-| `POST` | `/api/upload` | Validates and stores uploaded audio in `.\uploads\` |
+# Batch scan a directory, display sortable summary table, and save analysis_report.json
+.\.venv\Scripts\ragapulse.exe batch samples --sort-by bpm
+
+# Frame-by-frame terminal spectrum visualizer (--headless for CI/non-interactive output)
+.\.venv\Scripts\ragapulse.exe play-viz samples/03_frequency_sweep_chirp.wav --duration 3
+```
 
 ---
 
-## Testing & Linting
+## REST API Reference
+
+| Method | Endpoint | Description |
+| :--- | :--- | :--- |
+| `GET` | `/` | Serves the dark-mode HTML5 Canvas Web Studio UI |
+| `GET` | `/api/tracks` | Lists all available tracks across `samples/` and `uploads/` |
+| `GET` | `/api/analyze/{filename}` | Runs full DSP analysis, 6-band split, STFT matrix, and acoustic profiling |
+| `GET` | `/api/filter/{filename}?mode=lowpass&cutoff=800` | Compares original vs. SOS Butterworth-filtered 64-band spectra |
+| `GET` | `/api/audio/{filename}` | Streams native audio or Range-seekable WAV (`206 Partial Content`) for `.mp4`/`.aac` |
+| `POST` | `/api/upload` | Validates and stores uploaded `.wav`/`.flac`/`.ogg`/`.mp3`/`.mp4`/`.m4a`/`.aac` files in `uploads/` |
+
+---
+
+## Project Structure
+
+```text
+RagaPulse/
+├── pyproject.toml           # Package metadata, dependencies, and console scripts
+├── requirements.txt         # Pinned dependency list
+├── LICENSE                  # MIT License
+├── README.md
+├── ragapulse/
+│   ├── __init__.py
+│   ├── __main__.py          # `python -m ragapulse` entry point
+│   ├── audio_io.py          # Audio loader (soundfile + bundled ffmpeg) & sample generator
+│   ├── dsp_engine.py        # FFT, STFT, 6-band split, centroid, rolloff, ZCR, BPM, SOS filters
+│   ├── classifier.py        # Deterministic acoustic profiler & optional Ollama hook
+│   ├── terminal_viz.py      # Rich terminal report panels, batch table, and live spectrum
+│   ├── cli.py               # Typer CLI & entry points
+│   ├── web_app.py           # FastAPI backend & Range-capable audio streaming
+│   └── desktop_app.py       # PyWebView native window launcher + headless health check
+├── static/
+│   ├── index.html           # Studio workstation layout
+│   ├── styles.css           # Dark studio theme & fixed DPR-safe .canvas-wrapper styles
+│   └── app.js               # HTML5 Canvas renderers & Web Audio API sync
+├── samples/                 # Built-in synthetic 44.1 kHz diagnostic tracks
+└── tests/
+    ├── test_audio_io.py     # Audio loading, bundled ffmpeg MP3/MP4/M4A decoding & metadata
+    ├── test_dsp_engine.py   # FFT accuracy, STFT, BPM, bands, filters, edge cases
+    ├── test_classifier.py   # Acoustic scoring, silent input & Ollama mock/fallback
+    ├── test_cli.py          # End-to-end CLI & desktop headless checks
+    └── test_web_app.py      # FastAPI endpoints, multi-minute & MP4 Range tests, asset integrity
+```
+
+---
+
+## Testing & Code Quality
 
 ```powershell
 .\.venv\Scripts\pytest.exe -v
@@ -153,4 +175,4 @@ Then open `http://127.0.0.1:8000` in your browser.
 
 ## License
 
-MIT License — see [LICENSE](LICENSE).
+Released under the **MIT License** — see [LICENSE](LICENSE).
